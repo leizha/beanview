@@ -18,6 +18,10 @@ struct BeanviewApp: App {
     }
     .defaultSize(width: 1120, height: 740)
     .commands {
+      CommandGroup(after: .textEditing) {
+        Button("Find by Filename…") { model.findRequest += 1 }
+          .keyboardShortcut("f").disabled(model.root == nil)
+      }
       CommandGroup(replacing: .newItem) {
         Button("Open Folder…") { model.choose() }.keyboardShortcut("o")
         Button("Refresh") { model.refresh() }.keyboardShortcut("r").disabled(model.root == nil)
@@ -28,12 +32,14 @@ struct BeanviewApp: App {
 
 @MainActor @Observable
 final class Browser {
+  var findRequest = 0
   var root: URL?
   var tree: Folder?
   var selected: URL? {
     didSet {
       guard let selected, selected != oldValue else { return }
       query = ""
+      switching = true
       items = []
       let library = library
       Task { await library.prioritize(selected.path) }
@@ -42,7 +48,11 @@ final class Browser {
   }
   var query = "" { didSet { update(debounce: true) } }
   var order = Order.name { didSet { update() } }
-  var items = [Media]()
+  private(set) var preparingPreviews = false
+  var items = [Media]() {
+    didSet { preparingPreviews = items.contains { $0.key.isEmpty } }
+  }
+  var switching = false
   var warning: String?
   var scanning = false
   private var library = Library()
@@ -191,10 +201,12 @@ final class Browser {
     listTask?.cancel()
     guard let folder = selected ?? root else { return }
     listTask = Task {
-      if debounce { try? await Task.sleep(for: .milliseconds(100)) }
+      if debounce && !query.isEmpty { try? await Task.sleep(for: .milliseconds(65)) }
       guard !Task.isCancelled else { return }
       let result = await library.listing(folder, query, order)
-      if !Task.isCancelled && result != items { items = result }
+      guard !Task.isCancelled else { return }
+      if result != items { items = result }
+      switching = false
     }
   }
 }
@@ -202,16 +214,42 @@ final class Browser {
 struct BrowserView: View {
   @Bindable var model: Browser
   @AppStorage("squarePreviews") private var square = false
-  @AppStorage("tileWidth") var width = 220.0
+  @AppStorage("gridColumns") private var columns = 4
+  private let limits = PhotoGridLayout.columnRange
+
+  // Moving right zooms in, so each step removes one column.
+  private var zoom: Binding<Double> {
+    Binding(
+      get: { Double(limits.upperBound - columns) },
+      set: { columns = limits.upperBound - Int($0.rounded()) }
+    )
+  }
   @State private var playing: Media?
-  @FocusState private var searchFocus: Bool
+  @State private var searchFocus = false
+  @State private var dropping = false
+  @State private var compact = false
+
+  private var subtitle: String {
+    guard model.root != nil else { return "" }
+    if model.switching || (model.scanning && model.items.isEmpty) { return "Reading folder…" }
+    let count = model.items.count
+    let label = count == 1 ? "1 item" : "\(count.formatted()) items"
+    if model.preparingPreviews { return label + " · Creating previews…" }
+    return label
+  }
 
   var body: some View {
     ZStack {
-      browser
-        .opacity(playing == nil ? 1 : 0)
-        .disabled(playing != nil)
-        .accessibilityHidden(playing != nil)
+      Group {
+        if model.root == nil {
+          welcome
+        } else {
+          browser
+        }
+      }
+      .opacity(playing == nil ? 1 : 0)
+      .disabled(playing != nil)
+      .accessibilityHidden(playing != nil)
       if let playing {
         MediaViewer(
           item: model.neighbor(of: playing.url, offset: 0) ?? playing,
@@ -229,19 +267,60 @@ struct BrowserView: View {
         .ignoresSafeArea(.container, edges: .top)
       }
     }
+    .onGeometryChange(for: Bool.self) {
+      $0.size.width < 900
+    } action: {
+      compact = $0
+    }
+    .dropDestination(for: URL.self) { urls, _ in
+      guard playing == nil, let url = urls.first, url.isFileURL,
+        url.hasDirectoryPath, url.pathExtension.lowercased() != "photoslibrary"
+      else { return false }
+      model.open(url)
+      return true
+    } isTargeted: {
+      dropping = $0
+    }
+    .overlay {
+      if dropping && playing == nil {
+        RoundedRectangle(cornerRadius: 10).strokeBorder(.tint, lineWidth: 3)
+          .padding(5).allowsHitTesting(false)
+      }
+    }
     .toolbar(playing == nil ? .visible : .hidden, for: .windowToolbar)
     .onChange(of: model.root) { playing = nil }
+  }
+
+  private var welcome: some View {
+    VStack(spacing: 10) {
+      Image(systemName: "photo.stack.fill")
+        .font(.system(size: 56, weight: .regular))
+        .symbolRenderingMode(.hierarchical).foregroundStyle(.tint)
+        .padding(.bottom, 6)
+      Text("Beanview").font(.system(size: 26, weight: .semibold))
+      Text("Drop a folder here to browse images and videos.")
+        .foregroundStyle(.secondary)
+      Button("Open Folder…") { model.choose() }
+        .buttonStyle(.borderedProminent).controlSize(.large)
+        .keyboardShortcut(.defaultAction).padding(.top, 12)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Color(nsColor: .textBackgroundColor))
   }
 
   private var browser: some View {
     NavigationSplitView {
       List(selection: $model.selected) {
         if let root = model.root {
-          Label(root.lastPathComponent, systemImage: "folder.fill").tag(root)
+          Label(root.lastPathComponent, systemImage: "folder.fill")
+            .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+            .badge(model.tree?.mediaCount ?? 0).tag(root).help(root.path)
           if let children = model.tree?.children {
             Section("Folders") {
               OutlineGroup(children, children: \.children) { folder in
-                Label(folder.id.lastPathComponent, systemImage: "folder").tag(folder.id)
+                Label(folder.id.lastPathComponent, systemImage: "folder")
+                  .lineLimit(1).truncationMode(.middle)
+                  .badge(folder.mediaCount).tag(folder.id).help(folder.id.path)
               }
             }
           }
@@ -250,12 +329,18 @@ struct BrowserView: View {
       .listStyle(.sidebar)
       .navigationSplitViewColumnWidth(min: 165, ideal: 215, max: 400)
       .safeAreaInset(edge: .bottom) {
-        Button {
-          model.choose()
-        } label: {
-          Label("Open Folder…", systemImage: "folder.badge.plus")
-            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain).padding(14)
+        VStack(spacing: 0) {
+          Divider()
+          Button {
+            model.choose()
+          } label: {
+            HStack {
+              Label("Open Folder…", systemImage: "folder.badge.plus")
+              Spacer()
+              Text("⌘O").foregroundStyle(.secondary).font(.callout)
+            }.frame(height: 30).contentShape(Rectangle())
+          }.buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 5)
+        }
       }
     } detail: {
       VStack(spacing: 0) {
@@ -266,46 +351,44 @@ struct BrowserView: View {
             Button("Retry") { model.refresh() }
           }.padding(10)
         }
-        if model.root == nil {
-          ContentUnavailableView {
-            Label("Beanview", systemImage: "photo.stack")
-          } description: {
-            Text("Open a folder to browse images and videos.")
-          } actions: {
-            Button("Open Folder…") { model.choose() }.buttonStyle(.borderedProminent)
-          }
-        } else if model.items.isEmpty {
-          if model.scanning {
-            ProgressView("Reading folders…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        if model.items.isEmpty {
+          if model.switching || model.scanning {
+            Color.clear
           } else if !model.query.isEmpty {
-            ContentUnavailableView.search(text: model.query)
+            ContentUnavailableView {
+              Label("No matches", systemImage: "magnifyingglass")
+            } description: {
+              Text(
+                "Try a different filename in \(model.root?.lastPathComponent ?? "this folder") or its subfolders."
+              )
+            } actions: {
+              Button("Clear Search") {
+                model.query = ""
+                searchFocus = false
+              }
+            }
           } else {
             ContentUnavailableView(
               "No images or videos", systemImage: "photo.on.rectangle",
               description: Text("Select another folder or search across all subfolders."))
           }
         } else {
-          PhotoGrid(items: model.items, width: width, square: square) { item in
+          PhotoGrid(items: model.items, columns: columns, square: square) { item in
             searchFocus = false
             playing = item
           }
           .id(model.selected)
         }
-        if model.root != nil {
-          Divider()
-          HStack(spacing: 9) {
-            Text("\(model.items.count) \(model.items.count == 1 ? "item" : "items")")
-            if model.items.contains(where: { $0.key.isEmpty }) { Text("Creating previews…") }
-            Spacer()
-          }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 34)
-        }
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(Color(nsColor: .textBackgroundColor))
+      .navigationSubtitle(subtitle)
       .navigationTitle(
         model.query.isEmpty ? model.selected?.lastPathComponent ?? "Beanview" : "Search Results"
       )
       .toolbar {
-        if let root = model.root {
-          HStack(spacing: 6) {
+        if model.root != nil {
+          HStack(spacing: 3) {
             Button {
               square.toggle()
             } label: {
@@ -316,18 +399,24 @@ struct BrowserView: View {
             .accessibilityLabel("Square previews")
             .accessibilityValue(square ? "On" : "Off")
             .help(square ? "Show original proportions" : "Show square previews")
+            Divider().frame(height: 16).padding(.horizontal, 5)
             Button {
-              width = max(120, width - 20)
+              columns += 1
             } label: {
-              Image(systemName: "minus").frame(width: 16, height: 22)
-            }.disabled(width <= 120).help("Smaller previews")
-            Slider(value: $width, in: 120...480)
-              .controlSize(.small).frame(width: 92).accessibilityLabel("Tile size")
+              Image(systemName: "minus").font(.caption.weight(.semibold)).frame(
+                width: 20, height: 24
+              ).contentShape(Rectangle()).accessibilityLabel("Smaller previews")
+            }.keyboardShortcut("-").disabled(columns >= limits.upperBound).help("Smaller previews")
+            Slider(value: zoom, in: 0...Double(limits.count - 1))
+              .controlSize(.small).frame(width: compact ? 64 : 92).accessibilityLabel("Tile size")
+              .accessibilityValue("\(columns) per row")
             Button {
-              width = min(480, width + 20)
+              columns -= 1
             } label: {
-              Image(systemName: "plus").frame(width: 16, height: 22)
-            }.disabled(width >= 480).help("Larger previews")
+              Image(systemName: "plus").font(.caption.weight(.semibold)).frame(
+                width: 20, height: 24
+              ).contentShape(Rectangle()).accessibilityLabel("Larger previews")
+            }.keyboardShortcut("=").disabled(columns <= limits.lowerBound).help("Larger previews")
           }.buttonStyle(.plain)
           Menu {
             Picker("Sort by", selection: $model.order) {
@@ -336,27 +425,15 @@ struct BrowserView: View {
           } label: {
             Label("Sort", systemImage: "arrow.up.arrow.down")
           }.help("Sort by name or modification date")
-          HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search \(root.lastPathComponent)", text: $model.query).textFieldStyle(.plain)
-              .focused($searchFocus)
-              .onExitCommand {
-                model.query = ""
-                searchFocus = false
-              }
-            if !model.query.isEmpty {
-              Button {
-                model.query = ""
-              } label: {
-                Image(systemName: "xmark.circle.fill")
-              }.buttonStyle(.plain)
-            }
-          }.padding(6).frame(width: 205).background(
-            .quaternary, in: RoundedRectangle(cornerRadius: 7))
         }
       }
-      .background {
-        Button("Find") { searchFocus = true }.keyboardShortcut("f").hidden()
+      .searchable(
+        text: $model.query, isPresented: $searchFocus, placement: .toolbar,
+        prompt: "Search \(model.root?.lastPathComponent ?? "files")"
+      )
+      .onChange(of: model.findRequest) {
+        playing = nil
+        searchFocus = true
       }
     }
   }

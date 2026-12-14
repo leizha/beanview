@@ -1,14 +1,19 @@
 import SwiftUI
 
 struct PhotoGridLayout {
-  var square = false
-  var spacing: Double { square ? 1.5 : 16 }
+  static let columnRange = 1...12
   static let inset = 14.0
+  let square: Bool
+  let spacing: Double
   let side: Double
 
-  func columns(in available: Double) -> Int {
-    let usable = available - 2 * Self.inset
-    return max(1, Int((usable + spacing) / (side + spacing)))
+  init(width: Double, columns: Int, square: Bool) {
+    self.square = square
+    let usable = max(0, width - 2 * Self.inset)
+    let count = Double(columns)
+    // Reduce gaps on narrow windows so dense grids still have room for images.
+    spacing = min(square ? 1.5 : 16, usable / count * 0.12)
+    side = (usable - spacing * (count - 1)) / count
   }
 
   func size(for ratio: Double) -> CGSize {
@@ -19,19 +24,17 @@ struct PhotoGridLayout {
 
 struct PhotoGrid: View {
   let items: [Media]
-  let width: Double
+  let columns: Int
   let square: Bool
   let open: (Media) -> Void
 
   var body: some View {
     GeometryReader { geo in
-      let layout = PhotoGridLayout(square: square, side: width)
-      let count = layout.columns(in: geo.size.width)
-      let column = GridItem(.fixed(width), spacing: layout.spacing, alignment: .center)
-      let overflow = geo.size.width < width + 2 * PhotoGridLayout.inset
-      ScrollView(overflow ? [.horizontal, .vertical] : .vertical) {
+      let layout = PhotoGridLayout(width: geo.size.width, columns: columns, square: square)
+      let column = GridItem(.fixed(layout.side), spacing: layout.spacing, alignment: .center)
+      ScrollView {
         LazyVGrid(
-          columns: Array(repeating: column, count: count), alignment: .leading,
+          columns: Array(repeating: column, count: columns), alignment: .leading,
           spacing: layout.spacing
         ) {
           ForEach(items) { item in
@@ -39,7 +42,6 @@ struct PhotoGrid: View {
           }
         }
         .padding(PhotoGridLayout.inset)
-        .frame(minWidth: geo.size.width, alignment: .leading)
       }
       .background(Color(nsColor: .textBackgroundColor))
     }
@@ -74,15 +76,19 @@ private struct Tile: View {
   @State private var position: Double?
   @State private var image: CGImage?
   private var index: Int { item.scrubReady ? min(9, Int((position ?? 0) * 10)) : 0 }
+  private var frameURL: URL? { item.ready ? Preview.frame(item.key, index) : nil }
   private var time: String {
     let seconds = Int(item.duration.rounded())
+    if seconds >= 3600 {
+      return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
     return String(format: "%d:%02d", seconds / 60, seconds % 60)
   }
   var body: some View {
     Button(action: open) {
       ZStack {
         Rectangle().fill(.quaternary)
-        if let image {
+        if let image = image ?? frameURL.flatMap(Decoder.shared.cached) {
           Image(decorative: image, scale: 1).resizable().aspectRatio(
             contentMode: square ? .fill : .fit)
         } else {
@@ -96,10 +102,15 @@ private struct Tile: View {
       .frame(width: size.width, height: size.height)
       .overlay(alignment: .bottomLeading) {
         if item.video {
-          Label(item.duration > 0 ? time : "Video", systemImage: "play.fill")
-            .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.white)
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 5)).padding(7)
+          if size.width >= 72 && size.height >= 36 {
+            Label(item.duration > 0 ? time : "Video", systemImage: "play.fill")
+              .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.white)
+              .padding(.horizontal, 6).padding(.vertical, 3)
+              .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 5)).padding(7)
+          } else {
+            Image(systemName: "play.fill").font(.caption2).foregroundStyle(.white)
+              .shadow(radius: 2).padding(3)
+          }
         }
       }
       .overlay(alignment: .bottomLeading) {
@@ -122,17 +133,18 @@ private struct Tile: View {
     }
     .accessibilityLabel(item.name)
     .buttonStyle(.plain)
+    .accessibilityValue(item.video ? "Video, " + time : "Image")
     .help(item.key == "failed" ? "Preview unavailable. Click to open the original." : item.url.path)
     .contextMenu {
       Button(item.video ? "Play Video" : "View Image", action: open)
       Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
     }
-    .task(id: item.key + String(index)) {
-      guard item.ready else {
+    .task(id: frameURL) {
+      guard let frameURL else {
         image = nil
         return
       }
-      let next = await Decoder.shared.image(Preview.frame(item.key, index))
+      let next = await Decoder.shared.image(frameURL)
       if !Task.isCancelled { image = next }
     }
   }

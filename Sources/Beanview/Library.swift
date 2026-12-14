@@ -5,6 +5,7 @@ import SQLite3
 struct Folder: Identifiable, Hashable, Sendable {
   let id: URL
   let children: [Folder]?
+  var mediaCount = 0
   func contains(_ url: URL) -> Bool {
     id == url || children?.contains { $0.contains(url) } == true
   }
@@ -19,6 +20,7 @@ struct Scan: Sendable {
     }
     let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]
     var children = [Folder]()
+    var mediaCount = 0
     do {
       let entries = try FileManager.default.contentsOfDirectory(
         at: url, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
@@ -31,6 +33,7 @@ struct Scan: Sendable {
             children.append(try visit(entry))
           }
         } else if let media = Media.read(entry) {
+          mediaCount += 1
           files.append(media)
         }
       }
@@ -40,7 +43,7 @@ struct Scan: Sendable {
     children.sort {
       $0.id.lastPathComponent.localizedStandardCompare($1.id.lastPathComponent) == .orderedAscending
     }
-    return Folder(id: url, children: children.isEmpty ? nil : children)
+    return Folder(id: url, children: children.isEmpty ? nil : children, mediaCount: mediaCount)
   }
 }
 
@@ -158,9 +161,11 @@ enum Order: String, CaseIterable {
 actor Library {
   private var database: Database?
   private var files = [URL: Media]()
+  private var byFolder = [String: [URL]]()
+  private var displayed = Set<URL>()
   private var posters = [Media]()
   private var scrubs = [Media]()
-  private var background = [Media]()
+  private var background = [String: [Media]]()
   private var root = ""
   private var priority = ""
   private var lastFilter: (URL, String, Order)?
@@ -204,27 +209,44 @@ actor Library {
       throw error
     }
     lastFilter = nil
+    byFolder = Dictionary(grouping: next.keys) { $0.deletingLastPathComponent().path }
     files = next
     root = path
-    prioritize(priority.isEmpty ? path : priority)
-  }
-
-  func prioritize(_ path: String) {
-    priority = path
+    if priority.isEmpty { priority = path }
     posters.removeAll(keepingCapacity: true)
     scrubs.removeAll(keepingCapacity: true)
     background.removeAll(keepingCapacity: true)
     for m in files.values where workers[m.url] == nil {
       enqueue(m)
     }
+    startPending()
+  }
+
+  func prioritize(_ path: String) {
+    guard path != priority else { return }
+    // Only exchange the two folders' pending jobs. Running workers finish normally.
+    if !posters.isEmpty || !scrubs.isEmpty {
+      background[priority] = posters + scrubs
+    }
+    posters = []
+    scrubs = []
+    priority = path
+    for item in background.removeValue(forKey: path) ?? [] {
+      if item.ready { scrubs.append(item) } else { posters.append(item) }
+    }
+    startPending()
+  }
+
+  private func startPending() {
     posters.sort { $0.name.localizedStandardCompare($1.name) == .orderedDescending }
     pump()
   }
 
   private func enqueue(_ m: Media) {
     guard m.key.isEmpty || (m.video && m.ready && !m.scrubReady) else { return }
-    if m.url.deletingLastPathComponent().path != priority {
-      background.append(m)
+    let folder = m.url.deletingLastPathComponent().path
+    if folder != priority {
+      background[folder, default: []].append(m)
     } else if m.ready {
       scrubs.append(m)
     } else {
@@ -235,7 +257,11 @@ actor Library {
   private func next() -> Media? {
     // Keep scrub previews progressing even in folders with thousands of videos.
     if activeScrubs == 0, let scrub = scrubs.popLast() { return scrub }
-    return posters.popLast() ?? scrubs.popLast() ?? background.popLast()
+    if let item = posters.popLast() ?? scrubs.popLast() { return item }
+    guard let folder = background.keys.first else { return nil }
+    let item = background[folder]?.popLast()
+    if background[folder]?.isEmpty == true { background[folder] = nil }
+    return item
   }
 
   private func pump() {
@@ -273,13 +299,15 @@ actor Library {
     do { try database?.save(root, current) } catch {
       NSLog("Beanview: %@", error.localizedDescription)
     }
-    updates.continuation.yield()
+    if displayed.contains(current.url) { updates.continuation.yield() }
   }
   func stop() {
     posters.removeAll()
     scrubs.removeAll()
     background.removeAll()
     files.removeAll()
+    byFolder.removeAll()
+    displayed.removeAll()
     for job in workers.values { job.cancel() }
     workers.removeAll()
     updates.continuation.finish()
@@ -290,11 +318,13 @@ actor Library {
     if let lastFilter, lastFilter == (folder, query, order) {
       return sortedURLs.compactMap { files[$0] }
     }
-    let result = files.values.filter {
-      text.isEmpty
-        ? $0.url.deletingLastPathComponent().path == folder.path
-        : $0.name.localizedStandardContains(text)
-    }.sorted {
+    let matches: [Media]
+    if text.isEmpty {
+      matches = (byFolder[folder.path] ?? []).compactMap { files[$0] }
+    } else {
+      matches = files.values.filter { $0.name.localizedStandardContains(text) }
+    }
+    let result = matches.sorted {
       if $0.date != $1.date {
         if order == .newest { return $0.date > $1.date }
         if order == .oldest { return $0.date < $1.date }
@@ -305,6 +335,7 @@ actor Library {
     }
     lastFilter = (folder, query, order)
     sortedURLs = result.map(\.url)
+    displayed = Set(sortedURLs)
     return result
   }
 }

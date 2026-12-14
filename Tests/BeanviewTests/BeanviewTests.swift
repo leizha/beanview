@@ -18,6 +18,8 @@ import Testing
   var scan = Scan()
   let tree = try scan.visit(temp)
   #expect(tree.children?.count == 1)
+  #expect(tree.mediaCount == 1)
+  #expect(tree.children?.first?.mediaCount == 1)
   #expect(scan.files.count == 2)
   let a = try Preview.make(scan.files[0])
   let b = try Preview.make(scan.files[1])
@@ -76,11 +78,18 @@ import Testing
   try await library.reconcile(root, scan)
   let direct = await library.listing(root, "", .name)
   #expect(direct.map(\.name) == ["Shot 2.jpg", "Shot 10.jpg"])
+  let nested = root.appending(path: "Nested", directoryHint: .isDirectory)
+  await library.prioritize(nested.path)
+  let child = await library.listing(nested, "", .name)
+  #expect(child.map(\.name) == ["Shot 1.jpg"])
+  await library.prioritize(root.path)
   let all = await library.listing(root, "shot", .newest)
   #expect(all.map(\.name) == ["Shot 1.jpg", "Shot 2.jpg", "Shot 10.jpg"])
   try await library.reconcile(root, Scan())
   let empty = await library.listing(root, "shot", .newest)
   #expect(empty.isEmpty)
+  let cleared = await library.listing(nested, "", .name)
+  #expect(cleared.isEmpty)
   await library.stop()
 }
 
@@ -99,13 +108,23 @@ import Testing
   #expect(browser.neighbor(of: image.url, offset: 1) == nil)
 }
 
-@Test func fixedPhotoColumns() {
-  let layout = PhotoGridLayout(side: 180)
-  let five = 2 * PhotoGridLayout.inset + 5 * layout.side + 4 * layout.spacing
-  #expect(layout.columns(in: five - 1) == 4)
-  #expect(layout.columns(in: five) == 5)
-  #expect(layout.columns(in: five + 100) == 5)
-  #expect(layout.columns(in: 120) == 1)
+@Test func gridFillsWidthAtEveryZoomLevel() {
+  for square in [false, true] {
+    for count in PhotoGridLayout.columnRange {
+      var previous = 0.0
+      for width in [320.0, 721.5, 904, 1379, 2048] {
+        let layout = PhotoGridLayout(width: width, columns: count, square: square)
+        let row = layout.side * Double(count) + layout.spacing * Double(count - 1)
+        #expect(abs(row + 2 * PhotoGridLayout.inset - width) < 0.0001)
+        #expect(layout.side > previous)
+        previous = layout.side
+      }
+    }
+  }
+}
+
+@Test func originalProportions() {
+  let layout = PhotoGridLayout(width: 992, columns: 5, square: false)
   #expect(layout.size(for: 0.75) == CGSize(width: 135, height: 180))
   #expect(layout.size(for: 4.0 / 3) == CGSize(width: 180, height: 135))
   #expect(layout.size(for: 1) == CGSize(width: 180, height: 180))
@@ -129,10 +148,7 @@ import Testing
 }
 
 @Test func squarePhotoColumns() {
-  let layout = PhotoGridLayout(square: true, side: 180)
-  let five = 2 * PhotoGridLayout.inset + 5 * layout.side + 4 * layout.spacing
-  #expect(layout.columns(in: five - 1) == 4)
-  #expect(layout.columns(in: five) == 5)
+  let layout = PhotoGridLayout(width: 934, columns: 5, square: true)
   for ratio in [0.5, 1, 2] {
     #expect(layout.size(for: ratio) == CGSize(width: 180, height: 180))
   }
