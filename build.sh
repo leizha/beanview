@@ -3,7 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 swift build -c release
 app="$PWD/.build/Beanview.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp Assets/Beanview.icns "$app/Contents/Resources/"
 cp "$(swift build -c release --show-bin-path)/Beanview" "$app/Contents/MacOS/Beanview.new"
 mv -f "$app/Contents/MacOS/Beanview.new" "$app/Contents/MacOS/Beanview"
 cat > "$app/Contents/Info.plist" <<'PLIST'
@@ -11,6 +12,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Beanview</string>
 <key>CFBundleName</key><string>Beanview</string>
+<key>CFBundleIconFile</key><string>Beanview.icns</string>
 <key>CFBundleIdentifier</key><string>app.beanview.mac</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
