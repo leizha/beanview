@@ -110,3 +110,20 @@ import Testing
   #expect(layout.size(for: 4.0 / 3) == CGSize(width: 180, height: 135))
   #expect(layout.size(for: 1) == CGSize(width: 180, height: 180))
 }
+
+@Test @MainActor func neighboringPreviews() {
+  let browser = Browser()
+  browser.items = (0..<13).map { i in
+    Media(
+      url: URL(filePath: "/test/\(i).mp4"), stamp: "1", date: 0, video: true,
+      key: String(format: "%064d", i))
+  }
+  let middle = browser.items[6].url
+  let frames = [7, 5, 8, 4, 9, 3, 10, 2, 11, 1].map { Preview.frame(browser.items[$0].key, 0) }
+  #expect(browser.nearbyPosters(for: middle) == frames)
+  browser.items[7].key = ""
+  #expect(browser.nearbyPosters(for: middle) == Array(frames.dropFirst()))
+  browser.items.removeFirst(6)
+  #expect(browser.neighbor(of: middle, offset: -1) == nil)
+  #expect(browser.nearbyPosters(for: middle).count == 4)
+}

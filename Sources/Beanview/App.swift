@@ -52,11 +52,29 @@ final class Browser {
   private var changes: Task<Void, Never>?
   private var dirty = false
 
+  @ObservationIgnored private var viewerIndex = 0
+
+  private func index(of url: URL) -> Int? {
+    if items.indices.contains(viewerIndex), items[viewerIndex].url == url { return viewerIndex }
+    guard let index = items.firstIndex(where: { $0.url == url }) else { return nil }
+    viewerIndex = index
+    return index
+  }
+
+  func nearbyPosters(for url: URL) -> [URL] {
+    guard let index = index(of: url) else { return [] }
+    return (1...5).flatMap { [index + $0, index - $0] }.compactMap { i in
+      guard items.indices.contains(i), items[i].ready else { return nil }
+      return Preview.frame(items[i].key, 0)
+    }
+  }
+
   func neighbor(of url: URL, offset: Int) -> Media? {
-    guard let index = items.firstIndex(where: { $0.url == url }),
+    guard let index = index(of: url),
       items.indices.contains(index + offset)
     else { return nil }
-    return items[index + offset]
+    viewerIndex = index + offset
+    return items[viewerIndex]
   }
 
   func restore() {
@@ -195,16 +213,18 @@ struct BrowserView: View {
         .accessibilityHidden(playing != nil)
       if let playing {
         MediaViewer(
-          item: playing,
+          item: model.neighbor(of: playing.url, offset: 0) ?? playing,
+          nearby: model.nearbyPosters(for: playing.url),
           navigate: { offset in
             if let current = self.playing,
               let next = model.neighbor(of: current.url, offset: offset)
             {
               self.playing = next
+              return true
             }
+            return false
           }, close: { self.playing = nil }
         )
-        .id(playing.url)
         .ignoresSafeArea(.container, edges: .top)
       }
     }

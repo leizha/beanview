@@ -43,12 +43,20 @@ struct PhotoGrid: View {
   }
 }
 
-private actor Decoder {
+actor Decoder {
   static let shared = Decoder()
-  private let cache = NSCache<NSURL, CGImage>()
-  init() { cache.totalCostLimit = 96 * 1024 * 1024 }
+  // NSCache supports concurrent reads. Only cache hits run synchronously in the viewer.
+  private nonisolated(unsafe) let cache: NSCache<NSURL, CGImage> = {
+    let cache = NSCache<NSURL, CGImage>()
+    cache.totalCostLimit = 96 * 1024 * 1024
+    return cache
+  }()
+
+  nonisolated func cached(_ url: URL) -> CGImage? {
+    cache.object(forKey: url as NSURL)
+  }
   func image(_ url: URL) -> CGImage? {
-    if let hit = cache.object(forKey: url as NSURL) { return hit }
+    if let hit = cached(url) { return hit }
     guard !Task.isCancelled, let image = Preview.load(url) else { return nil }
     cache.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
     return image
