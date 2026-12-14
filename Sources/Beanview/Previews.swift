@@ -10,6 +10,7 @@ struct Media: Identifiable, Hashable, Sendable {
   var key = ""
   var ratio = 1.4
   var duration = 0.0
+  var scrubReady = false
   var id: URL { url }
   var name: String { url.lastPathComponent }
   var ready: Bool { key.count == 64 }
@@ -73,26 +74,36 @@ enum Preview {
     return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  static func make(_ file: Media) throws -> Media {
-    var item = file
-    let input = try FileHandle(forReadingFrom: file.url)
-    defer { try? input.close() }
-    var hash = SHA256()
-    while let bytes = try input.read(upToCount: 1024 * 1024), !bytes.isEmpty {
-      try Task.checkCancellation()
-      hash.update(data: bytes)
+  static func make(
+    _ file: Media, posterOnly: Bool = false,
+    cancelled: () -> Bool = { Task.isCancelled }
+  ) throws -> Media {
+    func check() throws {
+      if cancelled() { throw CancellationError() }
     }
-    item.key = hash.finalize().map { String(format: "%02x", $0) }.joined()
+    try check()
+    var item = file
+    if !file.ready {
+      let input = try FileHandle(forReadingFrom: file.url)
+      defer { try? input.close() }
+      var hash = SHA256()
+      while let bytes = try input.read(upToCount: 1024 * 1024), !bytes.isEmpty {
+        try check()
+        hash.update(data: bytes)
+      }
+      item.key = hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
     let folder = frame(item.key, 0).deletingLastPathComponent()
     let fm = FileManager.default
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     let path = file.url.path
-    if file.video {
+    if file.video && !file.ready {
       let value = try run("ffprobe", ["-show_entries", "format=duration", "-of", "csv=p=0", path])
       if let seconds = Double(value), seconds.isFinite, seconds > 0 { item.duration = seconds }
     }
-    for i in 0..<(file.video ? 10 : 1) {
-      try Task.checkCancellation()
+    let count = file.video && !posterOnly ? 10 : 1
+    for i in 0..<count {
+      try check()
       let dest = frame(item.key, i)
       if !fm.fileExists(atPath: dest.path) {
         let tmp = folder.appending(path: UUID().uuidString + ".jpg")
@@ -108,15 +119,18 @@ enum Preview {
           let seek = file.video ? ["-ss", String(item.duration * Double(i) / 10)] : []
           _ = try run(
             "ffmpeg",
-            ["-y", "-threads", "2"] + seek + [
+            ["-y", "-threads", "2", "-filter_threads", "1"] + seek + [
               "-i", path, "-map", "0:v:0", "-frames:v", "1", "-vf",
-              "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease", "-q:v", "3",
+              "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease", "-threads",
+              "1", "-q:v", "3",
               tmp.path,
             ])
           if i > 0 && !fm.fileExists(atPath: tmp.path) {
             try fm.copyItem(at: frame(item.key, i - 1), to: tmp)
           }
         }
+        try check()
+        guard Media.read(file.url)?.stamp == file.stamp else { throw Failure.invalid }
         try Data(contentsOf: tmp).write(to: dest, options: .atomic)
       }
     }
@@ -124,6 +138,7 @@ enum Preview {
       throw Failure.invalid
     }
     item.ratio = Double(image.width) / Double(image.height)
+    item.scrubReady = count == 10
     return item
   }
 }

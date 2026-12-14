@@ -61,7 +61,7 @@ private struct Tile: View {
   let open: () -> Void
   @State private var position: Double?
   @State private var image: CGImage?
-  private var index: Int { min(9, Int((position ?? 0) * 10)) }
+  private var index: Int { item.scrubReady ? min(9, Int((position ?? 0) * 10)) : 0 }
   private var time: String {
     let seconds = Int(item.duration.rounded())
     return String(format: "%d:%02d", seconds / 60, seconds % 60)
@@ -91,7 +91,7 @@ private struct Tile: View {
       }
       .overlay(alignment: .bottomLeading) {
         if item.video {
-          if let position {
+          if item.scrubReady, let position {
             Rectangle().fill(.white).frame(width: position * size.width, height: 3)
           }
         }

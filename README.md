@@ -20,6 +20,6 @@ The build is ad hoc signed for local use. Open Package.swift in Xcode for develo
 
 Beanview scans the top level first, then the whole tree. Hidden entries, packages, symlinks and the app's cache are skipped. FSEvents triggers a background rescan, coalescing changes during a scan. Large or frequently changing trees can take time to reconcile.
 
-A Swift actor owns the SQLite connection and in-memory index. Two utility tasks hash source bytes with SHA-256 and create JPEG previews. The grid reads decoded thumbnails through a bounded memory cache. A video with too few frames or missing duration metadata may show repeated frames.
+A Swift actor owns the SQLite connection and in-memory index. A shared background queue runs two to six jobs based on CPU count. Each job hashes source bytes with SHA-256 and generates a JPEG thumbnail. Videos appear after the first frame, and separate jobs fill in the remaining nine frames. The selected folder has priority. The grid reads decoded thumbnails through a bounded memory cache. A video with too few frames or missing duration metadata may show repeated frames.
 
 The index and preview files live in `~/Library/Caches/Beanview`. Removing an original does not automatically purge its cached thumbnails. To clear all cached content and paths, quit Beanview and remove that cache directory.

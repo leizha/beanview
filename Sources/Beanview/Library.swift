@@ -127,13 +127,12 @@ final class Database {
         url: url, stamp: string(1), date: sqlite3_column_double(stmt, 2),
         video: sqlite3_column_int(stmt, 3) != 0, key: string(4),
         ratio: sqlite3_column_double(stmt, 5), duration: sqlite3_column_double(stmt, 6))
-      if !m.ready || !FileManager.default.fileExists(atPath: Preview.frame(m.key, 0).path)
-        || (m.video
-          && !(1..<10).allSatisfy {
-            FileManager.default.fileExists(atPath: Preview.frame(m.key, $0).path)
-          })
-      {
+      if !m.ready || !FileManager.default.fileExists(atPath: Preview.frame(m.key, 0).path) {
         m.key = ""
+      } else if m.video {
+        m.scrubReady = (1..<10).allSatisfy {
+          FileManager.default.fileExists(atPath: Preview.frame(m.key, $0).path)
+        }
       }
       result[url] = m
     }
@@ -159,13 +158,24 @@ enum Order: String, CaseIterable {
 actor Library {
   private var database: Database?
   private var files = [URL: Media]()
-  private var queue = [Media]()
+  private var posters = [Media]()
+  private var scrubs = [Media]()
+  private var background = [Media]()
   private var root = ""
   private var priority = ""
   private var lastFilter: (URL, String, Order)?
   private var sortedURLs = [URL]()
-  private var active = Set<URL>()
-  private var workers = [UUID: Task<Void, Never>]()
+  // Keep blocking file reads and child-process waits off Swift's cooperative executor.
+  private static let pool: OperationQueue = {
+    let pool = OperationQueue()
+    pool.name = "Beanview previews"
+    pool.qualityOfService = .utility
+    pool.maxConcurrentOperationCount = max(
+      2, min(6, ProcessInfo.processInfo.activeProcessorCount / 2))
+    return pool
+  }()
+  private var workers = [URL: BlockOperation]()
+  private var activeScrubs = 0
   let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
   func reconcile(_ directory: URL, _ scan: Scan, partial: Bool = false) throws {
@@ -201,47 +211,77 @@ actor Library {
 
   func prioritize(_ path: String) {
     priority = path
-    var first = [Media]()
-    var rest = [Media]()
-    for m in files.values where m.key.isEmpty {
-      if m.url.deletingLastPathComponent().path == path { first.append(m) } else { rest.append(m) }
+    posters.removeAll(keepingCapacity: true)
+    scrubs.removeAll(keepingCapacity: true)
+    background.removeAll(keepingCapacity: true)
+    for m in files.values where workers[m.url] == nil {
+      enqueue(m)
     }
-    first.sort { $0.name > $1.name }
-    queue = rest + first
+    posters.sort { $0.name.localizedStandardCompare($1.name) == .orderedDescending }
     pump()
   }
 
-  private func pump() {
-    while workers.count < 2, let m = queue.popLast() {
-      guard active.insert(m.url).inserted else { continue }
-      let id = UUID()
-      workers[id] = Task.detached(priority: .utility) {
-        var result = m
-        do { result = try Preview.make(m) } catch { result.key = "failed" }
-        await self.finish(id, result)
-      }
+  private func enqueue(_ m: Media) {
+    guard m.key.isEmpty || (m.video && m.ready && !m.scrubReady) else { return }
+    if m.url.deletingLastPathComponent().path != priority {
+      background.append(m)
+    } else if m.ready {
+      scrubs.append(m)
+    } else {
+      posters.append(m)
     }
   }
-  private func finish(_ id: UUID, _ m: Media) {
-    workers[id] = nil
-    active.remove(m.url)
-    if let current = files[m.url] {
-      if current.stamp == m.stamp {
-        files[m.url] = m
-        do { try database?.save(root, m) } catch {
-          NSLog("Beanview: %@", error.localizedDescription)
+
+  private func next() -> Media? {
+    // Keep scrub previews progressing even in folders with thousands of videos.
+    if activeScrubs == 0, let scrub = scrubs.popLast() { return scrub }
+    return posters.popLast() ?? scrubs.popLast() ?? background.popLast()
+  }
+
+  private func pump() {
+    while workers.count < Self.pool.maxConcurrentOperationCount, let m = next() {
+      let job = BlockOperation()
+      if m.ready { activeScrubs += 1 }
+      job.addExecutionBlock { [weak job, weak self] in
+        guard let job, let self, !job.isCancelled else { return }
+        let result = try? Preview.make(m, posterOnly: !m.ready, cancelled: { job.isCancelled })
+        if !job.isCancelled {
+          Task { await self.finish(m, result) }
         }
-        updates.continuation.yield()
-      } else {
-        queue.append(current)
       }
+      workers[m.url] = job
+      Self.pool.addOperation(job)
     }
-    pump()
+  }
+
+  private func finish(_ original: Media, _ result: Media?) {
+    workers[original.url] = nil
+    if original.ready { activeScrubs -= 1 }
+    defer { pump() }
+    guard var current = files[original.url] else { return }
+    guard current.stamp == original.stamp else {
+      enqueue(current)
+      return
+    }
+    if let result {
+      current = result
+      enqueue(result)
+    } else if !original.ready {
+      current.key = "failed"
+    }
+    files[current.url] = current
+    do { try database?.save(root, current) } catch {
+      NSLog("Beanview: %@", error.localizedDescription)
+    }
+    updates.continuation.yield()
   }
   func stop() {
-    queue.removeAll()
+    posters.removeAll()
+    scrubs.removeAll()
+    background.removeAll()
     files.removeAll()
-    for task in workers.values { task.cancel() }
+    for job in workers.values { job.cancel() }
+    workers.removeAll()
     updates.continuation.finish()
   }
 

@@ -35,7 +35,23 @@ import Testing
   defer { try? FileManager.default.removeItem(at: video) }
   _ = try Preview.run(
     "ffmpeg", ["-f", "lavfi", "-i", "testsrc2=size=720x900:rate=10", "-t", "2", video.path])
-  let m = try Preview.make(#require(Media.read(video)))
+  // Unique bytes force a cold cache without deleting any existing previews.
+  let handle = try FileHandle(forWritingTo: video)
+  try handle.seekToEnd()
+  try handle.write(contentsOf: Data(UUID().uuidString.utf8))
+  try handle.close()
+  let poster = try Preview.make(#require(Media.read(video)), posterOnly: true)
+  let directory = Preview.frame(poster.key, 0).deletingLastPathComponent()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  #expect(poster.ready && !poster.scrubReady)
+  #expect(!FileManager.default.fileExists(atPath: Preview.frame(poster.key, 1).path))
+  let db = try Database(directory)
+  try db.save("test", poster)
+  let resumed = try #require(db.cached("test")[video])
+  #expect(resumed == poster)
+  let m = try Preview.make(resumed)
+  #expect(m.scrubReady && m.key == poster.key)
+  #expect(try db.cached("test")[video]?.scrubReady == true)
   #expect(m.duration == 2)
   var frames = Set<Data>()
   for i in 0..<10 {

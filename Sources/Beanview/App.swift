@@ -110,9 +110,10 @@ final class Browser {
     }
     changes = Task {
       for await _ in store.updates.stream {
-        try? await Task.sleep(for: .milliseconds(180))
         guard !Task.isCancelled else { return }
         update()
+        // Show the first completed preview immediately, then coalesce bursts.
+        try? await Task.sleep(for: .milliseconds(120))
       }
     }
     refresh()
