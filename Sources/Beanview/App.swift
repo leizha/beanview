@@ -226,6 +226,7 @@ struct BrowserView: View {
   }
   @State private var playing: Media?
   @State private var searchFocus = false
+  @FocusState private var sidebarFocused: Bool
   @State private var dropping = false
   @State private var compact = false
 
@@ -316,17 +317,21 @@ struct BrowserView: View {
             .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
             .badge(model.tree?.mediaCount ?? 0).tag(root).help(root.path)
           if let children = model.tree?.children {
-            Section("Folders") {
-              OutlineGroup(children, children: \.children) { folder in
-                Label(folder.id.lastPathComponent, systemImage: "folder")
-                  .lineLimit(1).truncationMode(.middle)
-                  .badge(folder.mediaCount).tag(folder.id).help(folder.id.path)
-              }
+            OutlineGroup(children, children: \.children) { folder in
+              Label(folder.id.lastPathComponent, systemImage: "folder")
+                .lineLimit(1).truncationMode(.middle)
+                .badge(folder.mediaCount).tag(folder.id).help(folder.id.path)
             }
           }
         }
       }
       .listStyle(.sidebar)
+      .focused($sidebarFocused)
+      .task(id: model.root) {
+        await Task.yield()
+        guard !Task.isCancelled, !searchFocus else { return }
+        sidebarFocused = true
+      }
       .navigationSplitViewColumnWidth(min: 165, ideal: 215, max: 400)
       .safeAreaInset(edge: .bottom) {
         VStack(spacing: 0) {
@@ -422,6 +427,8 @@ struct BrowserView: View {
             Picker("Sort by", selection: $model.order) {
               ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
           } label: {
             Label("Sort", systemImage: "arrow.up.arrow.down")
           }.help("Sort by name or modification date")
