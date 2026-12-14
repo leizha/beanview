@@ -9,20 +9,29 @@ A native macOS browser for local photos and videos. Open a folder, search its su
 Requires macOS 14 Sonoma or newer and a Swift 6 or newer toolchain. Check with `swift --version`. If the developer tools are missing, run `xcode-select --install` first.
 
 ```sh
-brew install leizha/tap/beanview
-beanview ~/Pictures
+brew install leizha/tap/beanview leizha/tap/beanview-app
 ```
 
 The [Homebrew tap](https://github.com/leizha/homebrew-tap) builds Beanview locally and installs FFmpeg. The first build can take a few minutes. Run `beanview` to reopen the last folder chosen in the app. Passing a folder launches a separate instance without changing that preference.
 
-To add Beanview to your user Applications folder, run these commands once. The link follows Homebrew upgrades.
+Open **Beanview** from Applications or run `beanview ~/Pictures`. The formula builds the app. The companion cask adds a link at `/Applications/Beanview.app` that follows upgrades. It leaves any existing app at that path untouched.
+
+If you already installed the formula, add just the Applications link with a current version of Homebrew.
 
 ```sh
-mkdir -p ~/Applications
-ln -s "$(brew --prefix beanview)/libexec/Beanview.app" ~/Applications/Beanview.app
+brew install --cask leizha/tap/beanview-app
 ```
 
-Update with `brew upgrade beanview`. To uninstall, run `brew uninstall beanview` and remove the optional Finder link if you created it.
+## Update or uninstall
+
+Update with `brew upgrade beanview`. To uninstall, remove the cask first, then the formula if it is still installed.
+
+```sh
+brew uninstall --cask beanview-app
+brew list --formula beanview >/dev/null 2>&1 && brew uninstall beanview
+```
+
+Uninstalling leaves the preview cache in `~/Library/Caches/Beanview`. If you previously created a manual link in `~/Applications`, remove that link separately.
 
 ## Build from a checkout
 
