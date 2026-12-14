@@ -1,0 +1,2 @@
+# Beanview
+A native Mac folder browser with an uncropped Pinterest-style masonry view. Keep folder selection and disclosure in the sidebar. Use system typography, colors, symbols and controls in both appearances. Keep the toolbar compact and align filename captions with the left edge of each image. Reserve overlays for video duration and horizontal scrub position. Open originals in a dark, distraction-free viewer.

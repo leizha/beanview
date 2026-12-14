@@ -1,0 +1,84 @@
+import Foundation
+import Testing
+
+@testable import Beanview
+
+@Test func previewAndIndex() throws {
+  let temp = FileManager.default.temporaryDirectory.appending(
+    path: UUID().uuidString, directoryHint: .isDirectory
+  ).resolvingSymlinksInPath()
+  let sub = temp.appending(path: "Sub", directoryHint: .isDirectory)
+  try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: temp) }
+  let image = sub.appending(path: "Image 2.png")
+  _ = try Preview.run(
+    "ffmpeg", ["-f", "lavfi", "-i", "color=red:size=1600x800", "-frames:v", "1", image.path])
+  let copy = temp.appending(path: "Image 10.png")
+  try FileManager.default.copyItem(at: image, to: copy)
+  var scan = Scan()
+  let tree = try scan.visit(temp)
+  #expect(tree.children?.count == 1)
+  #expect(scan.files.count == 2)
+  let a = try Preview.make(scan.files[0])
+  let b = try Preview.make(scan.files[1])
+  #expect(a.key == b.key)
+  let thumb = try #require(Preview.load(Preview.frame(a.key, 0), size: 2000))
+  #expect(thumb.width == 640 && thumb.height == 320)
+  let db = try Database(temp)
+  try db.save(temp.path, a)
+  let cached = try db.cached(temp.path)
+  #expect(cached[a.url] == a)
+}
+
+@Test func videoFrames() throws {
+  let video = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".mp4")
+  defer { try? FileManager.default.removeItem(at: video) }
+  _ = try Preview.run(
+    "ffmpeg", ["-f", "lavfi", "-i", "testsrc2=size=720x900:rate=10", "-t", "2", video.path])
+  let m = try Preview.make(#require(Media.read(video)))
+  #expect(m.duration == 2)
+  var frames = Set<Data>()
+  for i in 0..<10 {
+    let url = Preview.frame(m.key, i)
+    let frame = try #require(Preview.load(url, size: 2000))
+    #expect(frame.height == 640)
+    frames.insert(try Data(contentsOf: url))
+  }
+  #expect(frames.count == 10)
+}
+
+@Test func browsing() async throws {
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+  let library = Library()
+  var scan = Scan()
+  for (name, date) in [("Shot 10.jpg", 1.0), ("Shot 2.jpg", 2.0), ("Nested/Shot 1.jpg", 3.0)] {
+    let item = Media(
+      url: root.appending(path: name, directoryHint: .notDirectory), stamp: "test", date: date,
+      video: false, key: "failed")
+    scan.files.append(item)
+  }
+  try await library.reconcile(root, scan)
+  let direct = await library.listing(root, "", .name)
+  #expect(direct.map(\.name) == ["Shot 2.jpg", "Shot 10.jpg"])
+  let all = await library.listing(root, "shot", .newest)
+  #expect(all.map(\.name) == ["Shot 1.jpg", "Shot 2.jpg", "Shot 10.jpg"])
+  try await library.reconcile(root, Scan())
+  let empty = await library.listing(root, "shot", .newest)
+  #expect(empty.isEmpty)
+  await library.stop()
+}
+
+@Test @MainActor func playbackNavigation() {
+  let browser = Browser()
+  let video = Media(url: URL(filePath: "/test/b.mp4"), stamp: "1", date: 0, video: true)
+  let image = Media(url: URL(filePath: "/test/a.jpg"), stamp: "1", date: 1, video: false)
+  browser.items = [video, image]
+  #expect(browser.neighbor(of: video.url, offset: -1) == nil)
+  #expect(browser.neighbor(of: video.url, offset: 1) == image)
+  #expect(browser.neighbor(of: image.url, offset: -1) == video)
+  #expect(browser.neighbor(of: image.url, offset: 1) == nil)
+  browser.items.reverse()
+  #expect(browser.neighbor(of: image.url, offset: 1) == video)
+  browser.items = [image]
+  #expect(browser.neighbor(of: image.url, offset: 1) == nil)
+}

@@ -1,0 +1,14 @@
+# Swift Package Manager and Xcode
+.build/
+.swiftpm/xcode/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+
+# macOS
+.DS_Store
+
+# Locally installed skills (versions tracked in skills-lock.json)
+.agents/skills/
+.claude/skills/
