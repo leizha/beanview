@@ -197,6 +197,7 @@ struct BrowserView: View {
           }, close: { self.playing = nil }
         )
         .id(playing.url)
+        .ignoresSafeArea(.container, edges: .top)
       }
     }
     .toolbar(playing == nil ? .visible : .hidden, for: .windowToolbar)
