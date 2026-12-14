@@ -7,7 +7,14 @@ struct BeanviewApp: App {
     Window("Beanview", id: "main") {
       BrowserView(model: model)
         .frame(minWidth: 720, minHeight: 420)
-        .task { model.restore() }
+        .task {
+          // SwiftPM launches a bare executable with activation prohibited by default.
+          if NSApp.activationPolicy() == .prohibited {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate()
+          }
+          model.restore()
+        }
     }
     .defaultSize(width: 1120, height: 740)
     .commands {
