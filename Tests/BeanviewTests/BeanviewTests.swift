@@ -153,3 +153,46 @@ import Testing
     #expect(layout.size(for: ratio) == CGSize(width: 180, height: 180))
   }
 }
+
+@Test func previewProcessLimits() throws {
+  let args = ["-re", "-f", "lavfi", "-i", "color=size=16x16", "-t", "5", "-f", "null", "-"]
+  #expect(throws: Preview.Failure.timedOut) {
+    try Preview.run("ffmpeg", args, timeout: .milliseconds(80))
+  }
+  #expect(throws: CancellationError.self) {
+    try Preview.run("ffmpeg", args, cancelled: { true })
+  }
+}
+
+@Test func rescanRepairsMissingPoster() async throws {
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let url = root.appending(path: "poster.png")
+  _ = try Preview.run("ffmpeg", ["-f", "lavfi", "-i", "color=size=64x64", "-frames:v", "1", url.path])
+  let handle = try FileHandle(forWritingTo: url)
+  try handle.seekToEnd()
+  try handle.write(contentsOf: Data(UUID().uuidString.utf8))
+  try handle.close()
+  let media = try #require(Media.read(url))
+  let poster = try Preview.make(media)
+  let frame = Preview.frame(poster.key, 0)
+  defer { try? FileManager.default.removeItem(at: frame.deletingLastPathComponent()) }
+  let db = try Database(root)
+  try db.save(root.path, poster)
+  let library = Library(cacheDirectory: root)
+  try await library.reconcile(root, Scan(), partial: true)
+  #expect(await library.listing(root, "", .name).isEmpty)
+  #expect(try db.cached(root.path)[url]?.ready == true)
+  let scan = Scan(files: [media])
+  try await library.reconcile(root, scan)
+  #expect(await library.listing(root, "", .name).first?.ready == true)
+  try FileManager.default.removeItem(at: frame)
+  try await library.reconcile(root, scan)
+  for _ in 0..<100 {
+    if await library.listing(root, "", .name).first?.ready == true { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(Preview.load(frame) != nil)
+  await library.stop()
+}

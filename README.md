@@ -1,20 +1,54 @@
 # Beanview
 
-A SwiftUI media browser for macOS 14 or newer. Build with Swift 6. Install ffmpeg and ffprobe in a standard Homebrew location or on PATH.
+A native macOS browser for local photos and videos. Open a folder, search its subfolders, and scrub video previews right in the grid.
+
+![Beanview showing a folder of landscape illustrations](Docs/grid.png)
+
+## Install with Homebrew
+
+Requires macOS 14 Sonoma or newer and a Swift 6 or newer toolchain. Check with `swift --version`. If the developer tools are missing, run `xcode-select --install` first.
 
 ```sh
+brew install leizha/tap/beanview
+beanview ~/Pictures
+```
+
+The [Homebrew tap](https://github.com/leizha/homebrew-tap) builds Beanview locally and installs FFmpeg. The first build can take a few minutes. Run `beanview` to reopen the last folder chosen in the app. Passing a folder launches a separate instance without changing that preference.
+
+To add Beanview to your user Applications folder, run these commands once. The link follows Homebrew upgrades.
+
+```sh
+mkdir -p ~/Applications
+ln -s "$(brew --prefix beanview)/libexec/Beanview.app" ~/Applications/Beanview.app
+```
+
+Update with `brew upgrade beanview`. To uninstall, run `brew uninstall beanview` and remove the optional Finder link if you created it.
+
+## Build from a checkout
+
+```sh
+brew install ffmpeg
 ./build.sh
 open .build/Beanview.app
 swift test
 ```
 
-The build is ad hoc signed for local use. Open Package.swift in Xcode for development.
+The build is ad hoc signed for local use. Open `Package.swift` in Xcode for development. To try the launcher from the checkout, run `./Scripts/beanview ~/Pictures`.
+
+## Browse
 
 - Drop a folder onto Beanview or press ⌘O to choose one. Beanview remembers it for next launch.
 - Select a folder for its immediate media. Press ⌘F to search by filename across the entire root. Clear the search to return to the selected folder.
 - Sort by name or modification date. Drag the toolbar slider or use − and + to change preview size. The button beside − switches between original proportions and square crops. Zoom snaps to 1–12 columns. Resizing the window keeps the column count and scales tiles to fill the available width. Hover for filenames.
 - Move horizontally across videos to scrub. Click a tile to view an image or autoplay a video in the same window. Use ← and → to move through the current grid in sort order. Hold either arrow to browse cached previews and release to load the selected image or play the video. Press Esc or click Back to return to the grid. Playback uses AVKit and requires a macOS-supported codec and container.
 - Press ⌘R to rescan and retry failed previews.
+
+<details>
+<summary>Single-image view</summary>
+
+![An illustration open in the Beanview viewer](Docs/detail.png)
+
+</details>
 
 ## Storage and background work
 

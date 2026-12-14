@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import ImageIO
 
@@ -52,10 +53,12 @@ enum Preview {
       ] as CFDictionary)
   }
 
-  enum Failure: Error { case invalid }
-  static func run(_ name: String, _ args: [String]) throws -> String {
+  enum Failure: Error { case invalid, timedOut }
+  static func run(
+    _ name: String, _ args: [String], timeout: Duration = .seconds(45),
+    cancelled: () -> Bool = { Task.isCancelled }
+  ) throws -> String {
     let p = Process()
-    let pipe = Pipe()
     let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(
       String.init)
     guard
@@ -64,13 +67,36 @@ enum Preview {
     else { throw Failure.invalid }
     p.executableURL = URL(filePath: path)
     p.arguments = ["-v", "error"] + args
-    p.standardOutput = pipe
+    // Only ffprobe produces output we consume. Keep its small result off a
+    // pipe so waiting on the child never blocks cancellation or the deadline.
+    let output = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    if name == "ffprobe" {
+      try Data().write(to: output, options: .withoutOverwriting)
+      p.standardOutput = try FileHandle(forWritingTo: output)
+    } else {
+      p.standardOutput = FileHandle.nullDevice
+    }
+    defer { if name == "ffprobe" { try? FileManager.default.removeItem(at: output) } }
     p.standardError = FileHandle.nullDevice
     p.standardInput = FileHandle.nullDevice
     try p.run()
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while p.isRunning {
+      let stopped = cancelled()
+      if stopped || ContinuousClock.now >= deadline {
+        p.terminate()
+        for _ in 0..<10 where p.isRunning { Thread.sleep(forTimeInterval: 0.02) }
+        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        p.waitUntilExit()
+        if stopped { throw CancellationError() }
+        throw Failure.timedOut
+      }
+      Thread.sleep(forTimeInterval: 0.01)
+    }
     p.waitUntilExit()
     guard p.terminationStatus == 0 else { throw Failure.invalid }
+    guard name == "ffprobe" else { return "" }
+    let data = try Data(contentsOf: output)
     return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
@@ -98,7 +124,9 @@ enum Preview {
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     let path = file.url.path
     if file.video && !file.ready {
-      let value = try run("ffprobe", ["-show_entries", "format=duration", "-of", "csv=p=0", path])
+      let value = try run(
+        "ffprobe", ["-protocol_whitelist", "file", "-show_entries", "format=duration",
+                    "-of", "csv=p=0", path], cancelled: cancelled)
       if let seconds = Double(value), seconds.isFinite, seconds > 0 { item.duration = seconds }
     }
     let count = file.video && !posterOnly ? 10 : 1
@@ -120,11 +148,11 @@ enum Preview {
           _ = try run(
             "ffmpeg",
             ["-y", "-threads", "2", "-filter_threads", "1"] + seek + [
-              "-i", path, "-map", "0:v:0", "-frames:v", "1", "-vf",
+              "-protocol_whitelist", "file", "-i", path, "-map", "0:v:0", "-frames:v", "1", "-vf",
               "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease", "-threads",
               "1", "-q:v", "3",
               tmp.path,
-            ])
+            ], cancelled: cancelled)
           if i > 0 && !fm.fileExists(atPath: tmp.path) {
             try fm.copyItem(at: frame(item.key, i - 1), to: tmp)
           }

@@ -78,6 +78,19 @@ final class Watcher {
   }
 }
 
+extension Media {
+  mutating func validatePreviews() {
+    if !ready || !FileManager.default.fileExists(atPath: Preview.frame(key, 0).path) {
+      key = ""
+      scrubReady = false
+    } else if video {
+      scrubReady = (1..<10).allSatisfy {
+        FileManager.default.fileExists(atPath: Preview.frame(key, $0).path)
+      }
+    }
+  }
+}
+
 final class Database {
   private var db: OpaquePointer?
   struct Problem: LocalizedError {
@@ -130,13 +143,7 @@ final class Database {
         url: url, stamp: string(1), date: sqlite3_column_double(stmt, 2),
         video: sqlite3_column_int(stmt, 3) != 0, key: string(4),
         ratio: sqlite3_column_double(stmt, 5), duration: sqlite3_column_double(stmt, 6))
-      if !m.ready || !FileManager.default.fileExists(atPath: Preview.frame(m.key, 0).path) {
-        m.key = ""
-      } else if m.video {
-        m.scrubReady = (1..<10).allSatisfy {
-          FileManager.default.fileExists(atPath: Preview.frame(m.key, $0).path)
-        }
-      }
+      m.validatePreviews()
       result[url] = m
     }
     return result
@@ -160,6 +167,13 @@ enum Order: String, CaseIterable {
 
 actor Library {
   private var database: Database?
+  private let cacheDirectory: URL
+  private var needsFullScan = false
+
+  init(cacheDirectory: URL = Preview.cache) {
+    self.cacheDirectory = cacheDirectory
+  }
+
   private var files = [URL: Media]()
   private var byFolder = [String: [URL]]()
   private var displayed = Set<URL>()
@@ -184,23 +198,27 @@ actor Library {
   let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
   func reconcile(_ directory: URL, _ scan: Scan, partial: Bool = false) throws {
-    if database == nil { database = try Database(Preview.cache) }
+    if database == nil { database = try Database(cacheDirectory) }
     guard let database else { return }
     let path = directory.path
-    let prior = root == path ? files : try database.cached(path)
-    var next = partial ? prior : [URL: Media]()
+    // A partial scan displays only confirmed files. Keep the remaining rows
+    // in SQLite until the recursive scan can check them.
+    let fromMemory = root == path && !needsFullScan
+    let prior = fromMemory ? files : try database.cached(path)
+    var next = [URL: Media]()
     try database.sql("BEGIN IMMEDIATE")
     do {
       for m in scan.files {
         try Task.checkCancellation()
-        if let old = prior[m.url], old.stamp == m.stamp, old.key != "failed" {
+        if var old = prior[m.url], old.stamp == m.stamp, old.key != "failed" {
+          if fromMemory { old.validatePreviews() }
           next[m.url] = old
         } else {
           next[m.url] = m
           try database.save(path, m)
         }
       }
-      for url in prior.keys where next[url] == nil {
+      for url in prior.keys where !partial && next[url] == nil {
         try database.sql("DELETE FROM files WHERE root=? AND path=?", [path, url.path])
       }
       try database.sql("COMMIT")
@@ -210,6 +228,7 @@ actor Library {
     }
     lastFilter = nil
     byFolder = Dictionary(grouping: next.keys) { $0.deletingLastPathComponent().path }
+    needsFullScan = partial
     files = next
     root = path
     if priority.isEmpty { priority = path }

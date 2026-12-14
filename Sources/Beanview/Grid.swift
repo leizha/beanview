@@ -51,8 +51,9 @@ struct PhotoGrid: View {
 actor Decoder {
   static let shared = Decoder()
   // NSCache supports concurrent reads. Only cache hits run synchronously in the viewer.
-  private nonisolated(unsafe) let cache: NSCache<NSURL, CGImage> = {
-    let cache = NSCache<NSURL, CGImage>()
+  private final class ImageCache: NSCache<NSURL, CGImage>, @unchecked Sendable {}
+  private nonisolated let cache: ImageCache = {
+    let cache = ImageCache()
     cache.totalCostLimit = 96 * 1024 * 1024
     return cache
   }()

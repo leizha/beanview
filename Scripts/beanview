@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+case "${1:-}" in
+  -h|--help) echo "Usage: beanview [folder]"; exit 0 ;;
+esac
+if (( $# > 1 )); then echo "Usage: beanview [folder]" >&2; exit 2; fi
+dir=$(dirname "$(realpath "$0")")
+app="$dir/../libexec/Beanview.app"
+if [[ ! -d "$app" ]]; then app="$dir/../.build/Beanview.app"; fi
+if [[ ! -d "$app" ]]; then echo "Beanview.app is missing. Run ./build.sh first." >&2; exit 1; fi
+if (( $# == 0 )); then exec /usr/bin/open "$app"; fi
+if [[ ! -d "$1" ]]; then echo "Not a directory: $1" >&2; exit 2; fi
+exec /usr/bin/open -n "$app" --args --folder "$(realpath -- "$1")"
