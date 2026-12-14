@@ -1,38 +1,41 @@
 import SwiftUI
 
 struct PhotoGridLayout {
-  static let spacing = 16.0
+  var square = false
+  var spacing: Double { square ? 1.5 : 16 }
   static let inset = 14.0
   let side: Double
 
   func columns(in available: Double) -> Int {
     let usable = available - 2 * Self.inset
-    return max(1, Int((usable + Self.spacing) / (side + Self.spacing)))
+    return max(1, Int((usable + spacing) / (side + spacing)))
   }
 
   func size(for ratio: Double) -> CGSize {
-    CGSize(width: side * min(1, ratio), height: side / max(1, ratio))
+    if square { return CGSize(width: side, height: side) }
+    return CGSize(width: side * min(1, ratio), height: side / max(1, ratio))
   }
 }
 
 struct PhotoGrid: View {
   let items: [Media]
   let width: Double
+  let square: Bool
   let open: (Media) -> Void
 
   var body: some View {
     GeometryReader { geo in
-      let layout = PhotoGridLayout(side: width)
+      let layout = PhotoGridLayout(square: square, side: width)
       let count = layout.columns(in: geo.size.width)
-      let column = GridItem(.fixed(width), spacing: PhotoGridLayout.spacing, alignment: .center)
+      let column = GridItem(.fixed(width), spacing: layout.spacing, alignment: .center)
       let overflow = geo.size.width < width + 2 * PhotoGridLayout.inset
       ScrollView(overflow ? [.horizontal, .vertical] : .vertical) {
         LazyVGrid(
           columns: Array(repeating: column, count: count), alignment: .leading,
-          spacing: PhotoGridLayout.spacing
+          spacing: layout.spacing
         ) {
           ForEach(items) { item in
-            Tile(item: item, size: layout.size(for: item.ratio)) { open(item) }
+            Tile(item: item, size: layout.size(for: item.ratio), square: square) { open(item) }
           }
         }
         .padding(PhotoGridLayout.inset)
@@ -66,6 +69,7 @@ actor Decoder {
 private struct Tile: View {
   let item: Media
   let size: CGSize
+  let square: Bool
   let open: () -> Void
   @State private var position: Double?
   @State private var image: CGImage?
@@ -79,7 +83,8 @@ private struct Tile: View {
       ZStack {
         Rectangle().fill(.quaternary)
         if let image {
-          Image(decorative: image, scale: 1).resizable().scaledToFit()
+          Image(decorative: image, scale: 1).resizable().aspectRatio(
+            contentMode: square ? .fill : .fit)
         } else {
           Image(
             systemName: item.key == "failed"

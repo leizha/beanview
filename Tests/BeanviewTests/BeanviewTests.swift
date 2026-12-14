@@ -101,7 +101,7 @@ import Testing
 
 @Test func fixedPhotoColumns() {
   let layout = PhotoGridLayout(side: 180)
-  let five = 2 * PhotoGridLayout.inset + 5 * layout.side + 4 * PhotoGridLayout.spacing
+  let five = 2 * PhotoGridLayout.inset + 5 * layout.side + 4 * layout.spacing
   #expect(layout.columns(in: five - 1) == 4)
   #expect(layout.columns(in: five) == 5)
   #expect(layout.columns(in: five + 100) == 5)
@@ -126,4 +126,14 @@ import Testing
   browser.items.removeFirst(6)
   #expect(browser.neighbor(of: middle, offset: -1) == nil)
   #expect(browser.nearbyPosters(for: middle).count == 4)
+}
+
+@Test func squarePhotoColumns() {
+  let layout = PhotoGridLayout(square: true, side: 180)
+  let five = 2 * PhotoGridLayout.inset + 5 * layout.side + 4 * layout.spacing
+  #expect(layout.columns(in: five - 1) == 4)
+  #expect(layout.columns(in: five) == 5)
+  for ratio in [0.5, 1, 2] {
+    #expect(layout.size(for: ratio) == CGSize(width: 180, height: 180))
+  }
 }

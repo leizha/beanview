@@ -201,6 +201,7 @@ final class Browser {
 
 struct BrowserView: View {
   @Bindable var model: Browser
+  @AppStorage("squarePreviews") private var square = false
   @AppStorage("tileWidth") var width = 220.0
   @State private var playing: Media?
   @FocusState private var searchFocus: Bool
@@ -284,7 +285,7 @@ struct BrowserView: View {
               description: Text("Select another folder or search across all subfolders."))
           }
         } else {
-          PhotoGrid(items: model.items, width: width) { item in
+          PhotoGrid(items: model.items, width: width, square: square) { item in
             searchFocus = false
             playing = item
           }
@@ -296,9 +297,6 @@ struct BrowserView: View {
             Text("\(model.items.count) \(model.items.count == 1 ? "item" : "items")")
             if model.items.contains(where: { $0.key.isEmpty }) { Text("Creating previews…") }
             Spacer()
-            Image(systemName: "square.grid.3x3")
-            Slider(value: $width, in: 120...480).frame(width: 125).accessibilityLabel("Tile size")
-            Image(systemName: "square.grid.2x2")
           }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 34)
         }
       }
@@ -307,6 +305,30 @@ struct BrowserView: View {
       )
       .toolbar {
         if let root = model.root {
+          HStack(spacing: 6) {
+            Button {
+              square.toggle()
+            } label: {
+              PreviewAspectIcon()
+                .foregroundStyle(square ? Color.accentColor : Color.secondary)
+                .frame(width: 24, height: 24).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Square previews")
+            .accessibilityValue(square ? "On" : "Off")
+            .help(square ? "Show original proportions" : "Show square previews")
+            Button {
+              width = max(120, width - 20)
+            } label: {
+              Image(systemName: "minus").frame(width: 16, height: 22)
+            }.disabled(width <= 120).help("Smaller previews")
+            Slider(value: $width, in: 120...480)
+              .controlSize(.small).frame(width: 92).accessibilityLabel("Tile size")
+            Button {
+              width = min(480, width + 20)
+            } label: {
+              Image(systemName: "plus").frame(width: 16, height: 22)
+            }.disabled(width >= 480).help("Larger previews")
+          }.buttonStyle(.plain)
           Menu {
             Picker("Sort by", selection: $model.order) {
               ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -337,5 +359,28 @@ struct BrowserView: View {
         Button("Find") { searchFocus = true }.keyboardShortcut("f").hidden()
       }
     }
+  }
+}
+
+private struct PreviewAspectIcon: View {
+  var body: some View {
+    VStack(spacing: 1) {
+      arrow
+      RoundedRectangle(cornerRadius: 2.5)
+        .strokeBorder(lineWidth: 1.5)
+        .frame(width: 16, height: 10)
+      arrow.rotationEffect(.degrees(180))
+    }
+  }
+
+  private var arrow: some View {
+    Path { path in
+      path.move(to: CGPoint(x: 0.5, y: 3.5))
+      path.addLine(to: CGPoint(x: 3, y: 0.5))
+      path.addLine(to: CGPoint(x: 5.5, y: 3.5))
+      path.closeSubpath()
+    }
+    .fill()
+    .frame(width: 6, height: 4)
   }
 }

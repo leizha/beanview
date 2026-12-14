@@ -12,7 +12,7 @@ The build is ad hoc signed for local use. Open Package.swift in Xcode for develo
 
 - Press ⌘O to choose a root folder. Beanview remembers it for next launch.
 - Select a folder for its immediate media. Search by filename across the entire root. Clear the search to return to the selected folder.
-- Sort by name or modification date. Drag the bottom slider to change preview size. Window resizing adds or removes columns while keeping preview size fixed. Hover for filenames.
+- Sort by name or modification date. Drag the toolbar slider or use − and + to change preview size. The button beside − switches between original proportions and square crops. Window resizing adds or removes columns while keeping preview size fixed. Hover for filenames.
 - Move horizontally across videos to scrub. Click a tile to view an image or autoplay a video in the same window. Use ← and → to move through the current grid in sort order. Hold either arrow to browse cached previews and release to load the selected image or play the video. Press Esc or click Back to return to the grid. Playback uses AVKit and requires a macOS-supported codec and container.
 - Press ⌘R to rescan and retry failed previews.
 
