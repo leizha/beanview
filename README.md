@@ -26,6 +26,6 @@ The index and preview files live in `~/Library/Caches/Beanview`. Removing an ori
 
 ## License
 
-Beanview is [source-available](LICENSE). You can build, use, and modify it, including at work. You can share copies and forks for free under the same license. Keep the original credit and clearly describe any changes.
+Copyright © 2026 Lei Zhao
 
-Selling Beanview or a modified version, even under a different name, requires prior written permission from Lei Zhao.
+Beanview is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
