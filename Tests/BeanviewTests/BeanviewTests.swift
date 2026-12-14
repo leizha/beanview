@@ -82,3 +82,15 @@ import Testing
   browser.items = [image]
   #expect(browser.neighbor(of: image.url, offset: 1) == nil)
 }
+
+@Test func fixedPhotoColumns() {
+  let layout = PhotoGridLayout(side: 180)
+  let five = 2 * PhotoGridLayout.inset + 5 * layout.side + 4 * PhotoGridLayout.spacing
+  #expect(layout.columns(in: five - 1) == 4)
+  #expect(layout.columns(in: five) == 5)
+  #expect(layout.columns(in: five + 100) == 5)
+  #expect(layout.columns(in: 120) == 1)
+  #expect(layout.size(for: 0.75) == CGSize(width: 135, height: 180))
+  #expect(layout.size(for: 4.0 / 3) == CGSize(width: 180, height: 135))
+  #expect(layout.size(for: 1) == CGSize(width: 180, height: 180))
+}

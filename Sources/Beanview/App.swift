@@ -256,7 +256,7 @@ struct BrowserView: View {
               description: Text("Select another folder or search across all subfolders."))
           }
         } else {
-          Masonry(items: model.items, width: width) { item in
+          PhotoGrid(items: model.items, width: width) { item in
             searchFocus = false
             playing = item
           }
